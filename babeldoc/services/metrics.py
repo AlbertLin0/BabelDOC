@@ -124,9 +124,10 @@ class MetricsService:
         if status:
             if status == "completed":
                 where_clauses.append("status = ? COLLATE NOCASE")
+                params.append(status)
             else:
                 where_clauses.append("status != ? COLLATE NOCASE")
-            params.append(status)
+                params.append("completed")
         if user_id:
             where_clauses.append("user_id = ? COLLATE NOCASE")
             params.append(user_id)

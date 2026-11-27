@@ -1,6 +1,6 @@
 import httpx
 from fastapi.encoders import jsonable_encoder
-from app_devs import config, logger
+from babeldoc.app_devs import config, logger
 import json
 
 async def notify_callback(callback_url: str, task_id: str, result: dict) -> None:

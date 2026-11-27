@@ -1,7 +1,9 @@
 
 import json
+import logging
 import re
 import requests
+import shutil
 import fitz
 import zipfile
 
@@ -192,6 +194,12 @@ def download_mineru_outputs(
 
         zf.extractall(assets_dir)
 
+    # 解压完立刻删掉 zip，避免几百 MB 的冗余残留
+    try:
+        zip_path.unlink()
+    except OSError as e:
+        logger.warning(f"删除 MinerU ZIP 失败：{zip_path} ({e})")
+
     logger.info(f"MinerU 图片资源解压完成：{assets_dir}")
 
     return middle_json_raw, assets_dir
@@ -294,6 +302,10 @@ def _build_glossary_block_for_batch(
         active_entries = glossary.get_active_entries_for_text(combined_text)
         if active_entries:
             glossary_entries_per_glossary[glossary.name] = sorted(active_entries)
+            logger.debug(
+                f"[glossary] 匹配到 glossary '{glossary.name}' 中的 {len(active_entries)} 个活跃术语: "
+                + ", ".join(f"{src}→{tgt}" for src, tgt in sorted(active_entries))
+            )
 
     if not glossary_entries_per_glossary:
         return ""
@@ -468,10 +480,11 @@ def render_pdf(
         try:
             from babeldoc.services.translation_service import manager
             lang_key = target_lang.strip().lower().replace("-", "_")
-            glossaries = manager.glossaries_by_target_language.get(lang_key, [])
+            _glossary = manager.glossaries_by_target_language.get(lang_key)
+            glossaries = [_glossary] if _glossary else None
             if glossaries:
                 logger.info(
-                    f"从 TranslationManager 加载目标语言 [{target_lang}] 的 glossary，共 {len(glossaries)} 个"
+                    f"从 TranslationManager 加载目标语言 [{target_lang}] 的 glossary '{_glossary.name}'，共 {len(_glossary.entries)} 个术语"
                 )
         except Exception as e:
             logger.debug(f"未从 TranslationManager 取到 glossary: {e}")
@@ -521,6 +534,14 @@ def render_pdf(
         dual_output_path,
         assets_dir,
     )
+
+    # 🔑 render 完 assets_dir 就没用了：asset_resolver 已把所有图片读进 PDF
+    # 立刻清掉几万张小图，避免磁盘残留
+    try:
+        shutil.rmtree(assets_dir, ignore_errors=True)
+        logger.info(f"[cleanup] MinerU 图片资源已清理: {assets_dir}")
+    except OSError as e:
+        logger.warning(f"[cleanup] 清理 MinerU 图片资源失败: {assets_dir} ({e})")
 
     # TODO: 后续实现原文与译文双语对照排版
     mono_output = dual_output_path

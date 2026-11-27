@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
-from schemas.api.po import (
+from babeldoc.schemas.api.po import (
     PoInputRequestDescription,
     PoOutputResponseDescription,
     PoOutputResponse,
@@ -11,9 +11,9 @@ from schemas.api.po import (
     ZDataInput,
 )
 from babeldoc.utils.rsa import decrypt_data, encrypt_data
-from schemas.api.po_execptions import PoValidationError, PoErrorCode
-from app_devs import schedule, logger
-from config.config import verify_IFYWID
+from babeldoc.schemas.api.po_execptions import PoValidationError, PoErrorCode
+from babeldoc.app_devs import schedule, logger
+from babeldoc.config.config import verify_IFYWID
 from babeldoc.services.translation_service import manager
 from babeldoc.utils.util import LangMapping
 from babeldoc.services.metrics import MetricsService

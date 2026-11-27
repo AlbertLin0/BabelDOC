@@ -254,7 +254,7 @@ async def translate_stream(
         target_lang = TRANSLATOR_CONFIG["lang_out"]
 
     cfg = TranslationConfig(
-        debug=True,
+        debug=False,
         input_file=str(upload_path),
         output_dir=str(task_output_dir),
         translator=translator,
@@ -282,7 +282,8 @@ async def translate_stream(
 
                 if event_type == "detected Scanned File":
                     logger.info("检测到扫描件，调用 MinerU 处理")
-                    mineru_result = render_pdf(event["input_file"], task_output_dir, manager_test.translator, target_lang=target_lang)
+                    logger.debug(f"target lang: {target_lang}")
+                    mineru_result = render_pdf(event["input_file"], task_output_dir, manager_test.translator)
                     mono_output = mineru_result["mono_output"]
                     dual_output = mineru_result["dual_output"]
                     break
@@ -457,6 +458,38 @@ async def cleanup_translation_files(task_id: str):
 @app.on_event("startup")
 async def app_startup():
     babel_init()
+    if config.glossary_file:
+        from babeldoc.services.translation_service import manager
+        from babeldoc.glossary import Glossary
+        glossary_path = Path(config.glossary_file).expanduser()
+        if not glossary_path.is_absolute():
+            glossary_path = Path(__file__).resolve().parent.parent / glossary_path
+        manager.glossaries_by_target_language = (
+            Glossary.from_excel_by_target_language(glossary_path)
+        )
+        logger.info(
+            "预加载术语库完成: path=%s, target_languages=%s, entries=%s",
+            glossary_path,
+            len(manager.glossaries_by_target_language),
+            sum(
+                len(glossary.entries)
+                for glossary in manager.glossaries_by_target_language.values()
+            ),
+        )
+                # 打印每个 glossary 的详细条目
+        for lang_key, glossary in manager.glossaries_by_target_language.items():
+            logger.info(
+                "  [glossary] lang=%s, name=%s, entries=%d",
+                lang_key,
+                glossary.name,
+                len(glossary.entries),
+            )
+            for entry in glossary.entries:
+                logger.info(
+                    "    %s → %s",
+                    entry.source,
+                    entry.target,
+                )
     logger.info("BabelDoc初始化完成")
 
 if __name__ == "__main__":

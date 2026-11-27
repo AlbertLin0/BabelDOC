@@ -27,6 +27,7 @@ import os
 import io
 import fitz
 import base64
+import shutil
 import asyncio
 from PIL import Image, ImageOps
 
@@ -270,79 +271,89 @@ async def process_translation(request: PoInputRequest, ifywid: str, task_id: str
 
     task_output_dir = config.output_dir / task_id
     task_output_dir.mkdir(parents=True, exist_ok=True)
-    if zdata.PICTURE is not None:
-        # 转换图片为 PDF，返回PDF路径
-        logger.debug(f"图片处理")
-        pdf_path = base64_to_pdf(zdata.PICTURE, task_output_dir / f"picture_{task_id}.pdf")
 
-        # 直接调用 mineru 翻译
-        loop = asyncio.get_event_loop()
-        mineru_result = await loop.run_in_executor(None, render_pdf, str(pdf_path), task_output_dir, manager.translator, target_lang_name)
-        mono_output = mineru_result["mono_output"]
-        dual_output = mineru_result["dual_output"]
+    try:
+        if zdata.PICTURE is not None:
+            # 转换图片为 PDF，返回PDF路径
+            logger.debug(f"图片处理")
+            pdf_path = base64_to_pdf(zdata.PICTURE, task_output_dir / f"picture_{task_id}.pdf")
 
-        if not mono_output or not mono_output.exists():
-            raise ValueError("mineru单语文档生成失败")
-        if not dual_output or not dual_output.exists():
-            raise ValueError("mineru双语文档生成失败")
+            # 直接调用 mineru 翻译
+            loop = asyncio.get_event_loop()
+            mineru_result = await loop.run_in_executor(None, render_pdf, str(pdf_path), task_output_dir, manager.translator, target_lang_name)
+            mono_output = mineru_result["mono_output"]
+            dual_output = mineru_result["dual_output"]
 
-        opentext_response: OpenTextUploadResponse = await file_upload(mono_output, ArcId=zdata.FILE_ARCID or "Z1") # TODO:
-        new_FILE_ID = zdata.FILE_ID
-        new_FILE_NAME = opentext_response.fileName
-        new_FILE_ARCID = opentext_response.archId
-        new_FILE_DOCID = opentext_response.docuId
-    elif zdata.FILE_ID is not None:
-        # file download 
-        logger.debug(f"文件处理")
-        if zdata.FILE_ARCID is None or zdata.FILE_DOCID is None:
-            raise ValueError("对于 file 处理 FILE_ARCID 和 FILE_DOCID 不能为空")
+            if not mono_output or not mono_output.exists():
+                raise ValueError("mineru单语文档生成失败")
+            if not dual_output or not dual_output.exists():
+                raise ValueError("mineru双语文档生成失败")
 
-        # download_file_path = task_output_dir / f"file_{task_id}.pdf"
-        await file_download(
-            ArcId=zdata.FILE_ARCID, 
-            DocId=zdata.FILE_DOCID, 
-            file_path=str(task_output_dir / f"file_{task_id}.pdf")
+            opentext_response: OpenTextUploadResponse = await file_upload(mono_output, ArcId=zdata.FILE_ARCID or "Z1") # TODO:
+            new_FILE_ID = zdata.FILE_ID
+            new_FILE_NAME = opentext_response.fileName
+            new_FILE_ARCID = opentext_response.archId
+            new_FILE_DOCID = opentext_response.docuId
+        elif zdata.FILE_ID is not None:
+            # file download 
+            logger.debug(f"文件处理")
+            if zdata.FILE_ARCID is None or zdata.FILE_DOCID is None:
+                raise ValueError("对于 file 处理 FILE_ARCID 和 FILE_DOCID 不能为空")
+
+            # download_file_path = task_output_dir / f"file_{task_id}.pdf"
+            await file_download(
+                ArcId=zdata.FILE_ARCID, 
+                DocId=zdata.FILE_DOCID, 
+                file_path=str(task_output_dir / f"file_{task_id}.pdf")
+            )
+            
+            mono_output, dual_output = await manager._run_translation(task_output_dir / f"file_{task_id}.pdf", task_id, lang_out=zdata.TARGET_LANG)
+
+            opentext_response: OpenTextUploadResponse = await file_upload(str(mono_output), ArcId=zdata.FILE_ARCID or "Z1") # TODO:
+            new_FILE_ID = zdata.FILE_ID
+            new_FILE_NAME = opentext_response.fileName
+            new_FILE_ARCID = opentext_response.archId
+            new_FILE_DOCID = opentext_response.docuId
+        else:
+            raise PoValidationError(message="TEXT、PICTURE、FILE_ID 三者之一不能为空")
+
+        response = ZDataPayload(
+            JOBID=zdata.JOBID,
+            CODE=PoResponseFlag.S.value,
+            MESSAGE=None,
+            TEXT=zdata.TEXT,
+            PICTURE="",
+            FILE_ID=new_FILE_ID,
+            FILE_NAME=new_FILE_NAME,
+            FILE_ARCID=new_FILE_ARCID,
+            FILE_DOCID=new_FILE_DOCID,
+            ZEXTRA1=zdata.ZEXTRA1,
+            ZEXTRA2=zdata.ZEXTRA2,
+            ZEXTRA3=zdata.ZEXTRA3,
+            ZEXTRA4=zdata.ZEXTRA4,
+            ZEXTRA5=zdata.ZEXTRA5,
         )
-        
-        mono_output, dual_output = await manager._run_translation(task_output_dir / f"file_{task_id}.pdf", task_id, lang_out=zdata.TARGET_LANG)
-
-        opentext_response: OpenTextUploadResponse = await file_upload(str(mono_output), ArcId=zdata.FILE_ARCID or "Z1") # TODO:
-        new_FILE_ID = zdata.FILE_ID
-        new_FILE_NAME = opentext_response.fileName
-        new_FILE_ARCID = opentext_response.archId
-        new_FILE_DOCID = opentext_response.docuId
-    else:
-        raise PoValidationError(message="TEXT、PICTURE、FILE_ID 三者之一不能为空")
-
-    response = ZDataPayload(
-        JOBID=zdata.JOBID,
-        CODE=PoResponseFlag.S.value,
-        MESSAGE=None,
-        TEXT=zdata.TEXT,
-        PICTURE="",
-        FILE_ID=new_FILE_ID,
-        FILE_NAME=new_FILE_NAME,
-        FILE_ARCID=new_FILE_ARCID,
-        FILE_DOCID=new_FILE_DOCID,
-        ZEXTRA1=zdata.ZEXTRA1,
-        ZEXTRA2=zdata.ZEXTRA2,
-        ZEXTRA3=zdata.ZEXTRA3,
-        ZEXTRA4=zdata.ZEXTRA4,
-        ZEXTRA5=zdata.ZEXTRA5,
-    )
-    _SYSID, _ZFILED5 = verify_SYSID(request.SYSID, request.ZFILED1) # type: ignore
-    return PoReturnRequestDescription(
-        IS_INPUT=PoReturnRequest(
-            SYSID=_SYSID,
-            IFYWID=ifywid,
-            BSKEY=f"{ifywid}_{random_str_generate()}",
-            SAPKEY=f"{ifywid}_{random_str_generate()}",
-            ZORG=None,
-            ZFILED1=request.ZFILED1,
-            ZFILED2=request.ZFILED2,
-            ZFILED3=request.ZFILED3,
-            ZFILED4=request.ZFILED4,
-            ZFILED5=_ZFILED5,
-            ZDATA=encrypt_data(response, request.SYSID),
+        _SYSID, _ZFILED5 = verify_SYSID(request.SYSID, request.ZFILED1) # type: ignore
+        return PoReturnRequestDescription(
+            IS_INPUT=PoReturnRequest(
+                SYSID=_SYSID,
+                IFYWID=ifywid,
+                BSKEY=f"{ifywid}_{random_str_generate()}",
+                SAPKEY=f"{ifywid}_{random_str_generate()}",
+                ZORG=None,
+                ZFILED1=request.ZFILED1,
+                ZFILED2=request.ZFILED2,
+                ZFILED3=request.ZFILED3,
+                ZFILED4=request.ZFILED4,
+                ZFILED5=_ZFILED5,
+                ZDATA=encrypt_data(response, request.SYSID),
+            )
         )
-    )
+    finally:
+        # upload 完成后（成功或失败）清理整个任务目录
+        # file_upload 已读字节上传到远端，本地磁盘不再需要
+        try:
+            shutil.rmtree(task_output_dir, ignore_errors=True)
+            logger.info(f"[cleanup] 任务 {task_id} 临时目录已清理: {task_output_dir}")
+        except Exception:
+            logger.exception(f"[cleanup] 任务 {task_id} 临时目录清理失败: {task_output_dir}")

@@ -1,8 +1,8 @@
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
-from app_devs import schedule
+from babeldoc.app_devs import schedule
 from babeldoc.routers.po_router import MoveTaskRequest
-from schemas.api.po_execptions import PoBusinessError
+from babeldoc.schemas.api.po_execptions import PoBusinessError
 
 router = APIRouter()
 

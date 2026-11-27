@@ -165,7 +165,7 @@ auto_enable_ocr_workaround: false
 glossary_files: null
 # Optional multilingual .xlsx glossary loaded by the API at startup.
 # Relative paths are resolved from the repository root.
-glossary_file: null
+glossary_file: "翻译术语库.xlsx"
 
 # Disable automatic term extraction
 auto_extract_glossary: true

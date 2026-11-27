@@ -1,0 +1,43 @@
+# 排除临时/入口文件（用户指定不要打包）
+babeldoc/_app.py
+
+# Python 缓存
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+.ruff_cache/
+*.egg-info/
+
+# Git
+.git/
+.gitignore
+.github/
+
+# 环境 & IDE
+.venv/
+.env
+.idea/
+.vscode/
+.DS_Store
+*.log
+
+# 构建产物 & 测试
+dist/
+build/
+docs/
+tests/
+examples/
+
+# 大文件 & 媒体
+*.pdf
+*.docx
+*.jpg
+*.png
+*.zip
+*.db
+*.memray
+
+# 依赖锁文件 & 工具
+uv.lock
+.tmp/
+.cache/

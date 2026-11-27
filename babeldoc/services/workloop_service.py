@@ -1,9 +1,9 @@
 import asyncio
 from fastapi.encoders import jsonable_encoder
-from schedule.schedule import Task
-from app_devs import schedule, config, semaphore, logger
-from services.translation_service import process_translation
-from services.callback_service import notify_callback
+from babeldoc.schedule.schedule import Task
+from babeldoc.app_devs import schedule, config, semaphore, logger
+from babeldoc.services.translation_service import process_translation
+from babeldoc.services.callback_service import notify_callback
 from babeldoc.services.metrics import MetricsService
 import time 
 metrics = MetricsService.get_instance()
