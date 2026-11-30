@@ -220,7 +220,12 @@ class TranslationConfig:
     ):
         self.translator = translator
         self.term_extraction_translator = term_extraction_translator or translator
-        initial_user_glossaries = list(glossaries) if glossaries else []
+        if isinstance(glossaries, Glossary):
+            initial_user_glossaries = [glossaries]
+        elif glossaries: 
+            initial_user_glossaries = list(glossaries)
+        else: 
+            initial_user_glossaries = []
 
         self.input_file = input_file
         self.lang_in = lang_in

@@ -361,7 +361,7 @@ class OpenAITranslator(BaseTranslator):
         before_sleep=before_sleep_log(logger, logging.WARNING),
     )
     def do_llm_translate(self, text, rate_limit_params: dict|None = None):
-        logger.warning(f"llm translate >>>> ")
+        logger.debug(f"llm translate >>>> ")
         if text is None:
             return None
 

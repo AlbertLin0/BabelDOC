@@ -25,7 +25,15 @@ from babeldoc.services.translation_service import manager as manager_test
 
 import logging
 logger = logging.getLogger("translation_service")
-logging.basicConfig(level=logging.INFO)
+# 原来
+logging.basicConfig(level=logging.DEBUG)
+
+# 改为
+logging.basicConfig(
+    level=logging.DEBUG,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
 
 from config.config import get_config
 config = get_config()

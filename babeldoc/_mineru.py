@@ -1,11 +1,10 @@
 
 import json
-import logging
 import re
 import requests
-import shutil
 import fitz
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from pathlib import Path
 
@@ -194,12 +193,6 @@ def download_mineru_outputs(
 
         zf.extractall(assets_dir)
 
-    # 解压完立刻删掉 zip，避免几百 MB 的冗余残留
-    try:
-        zip_path.unlink()
-    except OSError as e:
-        logger.warning(f"删除 MinerU ZIP 失败：{zip_path} ({e})")
-
     logger.info(f"MinerU 图片资源解压完成：{assets_dir}")
 
     return middle_json_raw, assets_dir
@@ -302,10 +295,6 @@ def _build_glossary_block_for_batch(
         active_entries = glossary.get_active_entries_for_text(combined_text)
         if active_entries:
             glossary_entries_per_glossary[glossary.name] = sorted(active_entries)
-            logger.debug(
-                f"[glossary] 匹配到 glossary '{glossary.name}' 中的 {len(active_entries)} 个活跃术语: "
-                + ", ".join(f"{src}→{tgt}" for src, tgt in sorted(active_entries))
-            )
 
     if not glossary_entries_per_glossary:
         return ""
@@ -349,27 +338,23 @@ def translate_middle_json(
         source_texts.append(cleaned)
         placeholder_buckets.append(placeholders)
 
-    translated_texts = []
+    # 预构建所有 batch 的翻译任务（索引从 0 开始，用于结果排序）
+    batch_tasks: list[tuple[int, list[str], str]] = []
+    for batch_idx, batch_start in enumerate(range(0, len(source_texts), batch_size)):
+        batch = source_texts[batch_start:batch_start + batch_size]
+        glossary_block = _build_glossary_block_for_batch(batch, glossaries)
+        batch_tasks.append((batch_idx, batch, glossary_block))
 
-    for batch_start in range(0, len(source_texts), batch_size):
+    # 并发执行翻译：5 线程同时调用 LLM，结果按 batch_idx 收集
+    MAX_WORKERS = 5
+    translated_by_idx: dict[int, list[str]] = {}
 
-        batch = source_texts[
-            batch_start:batch_start + batch_size
-        ]
-
+    def _translate_one(task: tuple[int, list[str], str]) -> tuple[int, list[str]]:
+        idx, batch, glossary_block = task
         try:
-            logger.debug(
-                f"开始翻译批次：{batch_start // batch_size + 1}"
-            )
+            logger.debug(f"开始翻译批次：{idx + 1}")
 
-            # 🔑 为当前 batch 匹配活跃 glossary 术语
-            glossary_block = _build_glossary_block_for_batch(batch, glossaries)
-
-            batch_json = json.dumps(
-                batch,
-                ensure_ascii=False,
-            )
-            # 把 glossary 指令拼在 JSON 数组前面，LLM 能同时看到规则和数据
+            batch_json = json.dumps(batch, ensure_ascii=False)
             batch_prompt = (
                 f"{glossary_block}\n\n"
                 f"待翻译 JSON 数组:\n{batch_json}"
@@ -378,31 +363,37 @@ def translate_middle_json(
             )
 
             response_text = translator.do_translate(batch_prompt, lang_out=target_lang)
-
             response_text = clean_llm_json_output(response_text)
-
             batch_result = json.loads(response_text)
 
             if not isinstance(batch_result, list):
                 raise ValueError("模型返回结果不是 JSON 数组")
-
             if len(batch_result) != len(batch):
                 raise ValueError(
-                    f"翻译数量不匹配："
-                    f"src={len(batch)}, "
-                    f"dst={len(batch_result)}"
+                    f"翻译数量不匹配：src={len(batch)}, dst={len(batch_result)}"
                 )
-
             if not all(isinstance(x, str) for x in batch_result):
                 raise ValueError("翻译结果中存在非字符串元素")
 
-            translated_texts.extend(batch_result)
-
+            return idx, batch_result
         except Exception as e:
-            logger.exception(f"批次翻译失败：{e}")
+            logger.exception(f"批次 {idx + 1} 翻译失败：{e}")
+            # 兜底：保留原文，防止 Span 顺序错位
+            return idx, batch
 
-            # 翻译失败时保留原文，防止 Span 顺序错位
-            translated_texts.extend(batch)
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+        futures = {
+            executor.submit(_translate_one, task): task[0]
+            for task in batch_tasks
+        }
+        for future in as_completed(futures):
+            idx, result = future.result()
+            translated_by_idx[idx] = result
+
+    # 按原始顺序合并结果
+    translated_texts: list[str] = []
+    for i in sorted(translated_by_idx):
+        translated_texts.extend(translated_by_idx[i])
 
     if len(spans) != len(translated_texts):
         raise RuntimeError("翻译结果数量与原始文本数量不一致")
@@ -480,11 +471,10 @@ def render_pdf(
         try:
             from babeldoc.services.translation_service import manager
             lang_key = target_lang.strip().lower().replace("-", "_")
-            _glossary = manager.glossaries_by_target_language.get(lang_key)
-            glossaries = [_glossary] if _glossary else None
+            glossaries = manager.glossaries_by_target_language.get(lang_key, [])
             if glossaries:
                 logger.info(
-                    f"从 TranslationManager 加载目标语言 [{target_lang}] 的 glossary '{_glossary.name}'，共 {len(_glossary.entries)} 个术语"
+                    f"从 TranslationManager 加载目标语言 [{target_lang}] 的 glossary，共 {len(glossaries)} 个"
                 )
         except Exception as e:
             logger.debug(f"未从 TranslationManager 取到 glossary: {e}")
@@ -494,9 +484,19 @@ def render_pdf(
         parents=True,
         exist_ok=True,
     )
+    import time 
+    start_time = time.time()
+    logger.debug(f"start_time: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(start_time))}")
 
     # 1. MinerU 解析
     mineru_result = parse_pdf(input_file)
+
+    end_time = time.time()
+    logger.debug(
+        f"MinerU 解析结束: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(end_time))}"
+    )
+    logger.info(f"MinerU 解析耗时: {end_time - start_time:.2f} 秒")
+
 
     # 2. 下载 MiddleJson 和图片资源 ZIP
     middle_json_raw, assets_dir = download_mineru_outputs(
@@ -515,6 +515,9 @@ def render_pdf(
         f"MinerU 解析完成，共 {len(middle_json.pages)} 页"
     )
 
+    start_time = time.time()
+    logger.debug(f"start_time: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(start_time))}")
+
     # 3. 翻译
     translate_middle_json(
         middle_json,
@@ -523,6 +526,11 @@ def render_pdf(
         target_lang=target_lang,
         glossaries=glossaries,
     )
+    end_time = time.time()
+    logger.debug(
+        f"翻译结束: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(end_time))}"
+    )
+    logger.info(f"翻译耗时: {end_time - start_time:.2f} 秒")
 
     logger.info("文本翻译完成")
 
@@ -534,14 +542,6 @@ def render_pdf(
         dual_output_path,
         assets_dir,
     )
-
-    # 🔑 render 完 assets_dir 就没用了：asset_resolver 已把所有图片读进 PDF
-    # 立刻清掉几万张小图，避免磁盘残留
-    try:
-        shutil.rmtree(assets_dir, ignore_errors=True)
-        logger.info(f"[cleanup] MinerU 图片资源已清理: {assets_dir}")
-    except OSError as e:
-        logger.warning(f"[cleanup] 清理 MinerU 图片资源失败: {assets_dir} ({e})")
 
     # TODO: 后续实现原文与译文双语对照排版
     mono_output = dual_output_path

@@ -422,7 +422,7 @@ def get_list(request: D):
             "data": page_data,
             "wait_num": wait_len,
             "processing_num": processing_len,
-            "current_concurrency": processing_len,
+            "current_concurrency": min(processing_len, 5),
             "total_concurrency": 5,
             "total": total
         },
