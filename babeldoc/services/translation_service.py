@@ -33,6 +33,26 @@ from PIL import Image, ImageOps
 
 LangMapping.set_default_lang("zh")
 
+
+def _translate_scanned_file(
+    input_file: str,
+    task_output_dir: Path,
+    target_lang: str,
+    source_lang: str,
+) -> Path:
+    from src.pipeline.orchestrator import TranslationReconstructPipeline
+
+    output_path = task_output_dir / "scanned_translated.pdf"
+    result = TranslationReconstructPipeline().process(
+        input_file=input_file,
+        output_path=output_path,
+        target_lang=target_lang,
+        source_lang=source_lang,
+        debug=False,
+    )
+    return result.output_path
+
+
 def base64_to_pdf(
     base64_str: str,
     output_path: Path,
@@ -217,11 +237,17 @@ class TranslationManager:
             dual_output = None
             async for event in babeldoc_async_translate(cfg):
                 if event["type"] == "detected Scanned File":
-                    loop = asyncio.get_event_loop()
-                    mineru_result = await loop.run_in_executor(None, render_pdf, event["input_file"], task_output_dir, self.translator, lang_out)
-
-                    mono_output = mineru_result["mono_output"]
-                    dual_output = mineru_result["dual_output"]
+                    loop = asyncio.get_running_loop()
+                    scanned_output = await loop.run_in_executor(
+                        None,
+                        _translate_scanned_file,
+                        event["input_file"],
+                        task_output_dir,
+                        lang_out or config.lang_out,
+                        config.lang_in,
+                    )
+                    mono_output = scanned_output
+                    dual_output = scanned_output
                     break
 
                 if event["type"] == "finish":
