@@ -1,4 +1,8 @@
 """翻译指标统计服务 —— 轻量 SQLite 持久化"""
+"""
+为什么逻辑混乱，问傻逼前端，不走设计，看到一个变量要一个接口。
+"""
+
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -145,6 +149,9 @@ class MetricsService:
                 params + [pageSize, offset],
             ).fetchall()
         ]
+        for row in records: 
+            row['created_date'] = datetime.fromtimestamp(row["created_at"]).strftime("%Y-%m-%d %H:%M:%S")
+
         return {"pageNo": pageNo, "pageSize": pageSize, "total": total,"list": records}
 
     # 导出表头
@@ -365,13 +372,13 @@ class MetricsService:
         ).fetchone()
         avg_duration = int(avg_row["avg_ms"]) if avg_row["avg_ms"] is not None else 0
 
-        completed_rate = round(completed / total * 100, 1) if total > 0 else 0.0
-        failed_rate = round(failed / total * 100, 1) if total > 0 else 0.0
+        completed_rate = round(completed / total * 100, 2) if total > 0 else 0.0
+        failed_rate = round(failed / total * 100, 2) if total > 0 else 0.0
 
         return {
             "total": total,
             "completed_rate": completed_rate,
-            "failed_rate": failed_rate,
+            "failed_rate": 100 - completed_rate,
             "avg_duration": avg_duration,
         }
 

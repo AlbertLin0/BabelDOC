@@ -238,7 +238,7 @@ def get_pending(request: single):
             item = {
                 "position": index, 
                 "task_id": task.task_id,
-                "task_name": "附件翻译" if task.zdata.FILE_ARCID else "截图翻译",
+                "task_name": "附件" if task.zdata.FILE_ARCID else "截图",
                 "created_at": datetime.fromtimestamp(task.created_at).strftime("%Y-%m-%d %H:%M:%S"), # 转格式为字符串YYYY-MM-DD HH:MM:SS
                 "file_name": task.file_name if task.file_name else "截图",
                 "predicted_time": 20,
@@ -260,7 +260,7 @@ def get_processing(request: single):
         for task in tasks:
             item = {
                 "task_id": task.task_id,
-                "task_name": "附件翻译" if task.zdata.FILE_ARCID else "截图翻译",
+                "task_name": "附件" if task.zdata.FILE_ARCID else "截图",
                 "created_at": datetime.fromtimestamp(task.created_at).strftime("%Y-%m-%d %H:%M:%S"), # 转格式为字符串YYYY-MM-DD HH:MM:SS
                 "file_name": task.file_name if task.file_name else "截图",
                 "predicted_time": 20,
@@ -284,7 +284,7 @@ def get_completed(request: single):
         for task in tasks:
             item = {
                 "task_id": task.task_id,
-                "task_name": "附件翻译" if task.zdata.FILE_ARCID else "截图翻译",
+                "task_name": "附件" if task.zdata.FILE_ARCID else "截图",
                 "created_at": datetime.fromtimestamp(task.created_at).strftime("%Y-%m-%d %H:%M:%S"), # 转格式为字符串YYYY-MM-DD HH:MM:SS
                 "file_name": task.file_name if task.file_name else "截图",
                 "predicted_time": 20,
@@ -362,7 +362,7 @@ def get_list(request: D):
             elapsed = round(time.time() - base)
             raw_items.append((task.created_at, {
                 "task_id": task.task_id,
-                "task_name": "附件翻译" if task.zdata.FILE_ARCID else "截图翻译",
+                "task_name": "附件" if task.zdata.FILE_ARCID else "截图",
                 "created_at": datetime.fromtimestamp(task.created_at).strftime("%Y-%m-%d %H:%M:%S"),
                 "file_name": task.file_name if task.file_name else "截图",
                 "predicted_time": max(0, elapsed),
@@ -384,9 +384,17 @@ def get_list(request: D):
             elapsed = None
             if row.get("completed_at") is not None and row.get("created_at") is not None:
                 elapsed = round(row["completed_at"] - row["created_at"])
+
+            if row.get("task_type") == "file":
+                tmp = "附件"
+            elif row.get("task_type") == "picture": 
+                tmp = "截图" 
+            else: 
+                continue
+
             raw_items.append((row["created_at"], {
                 "task_id": row["task_id"],
-                "task_name": "附件翻译" if row.get("file_name") else "截图翻译",
+                "task_name": tmp,
                 "created_at": datetime.fromtimestamp(row["created_at"]).strftime("%Y-%m-%d %H:%M:%S"),
                 "file_name": row["file_name"] if row.get("file_name") else "截图",
                 "predicted_time": elapsed,

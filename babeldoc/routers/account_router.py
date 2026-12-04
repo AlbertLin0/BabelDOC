@@ -25,7 +25,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -41,7 +41,32 @@ DATA_FILE = BASE_DIR / "users.json"
 DATA_LOCK = threading.Lock()
 
 # 内存存储：重启后失效
-TOKENS: dict[str, dict] = {}  # {token: {"username": ..., "role": ...}}
+TOKENS: dict[str, dict] = {}  # {token: {"username": ..., "role": ..., "created_at": float}}
+
+# Token 有效时间（秒），默认 1 天；可通过 PUT /api/admin/token-ttl 修改
+TOKEN_CONFIG_FILE = BASE_DIR / "tokens_config.json"
+TOKEN_TTL = 28800 
+
+def _load_token_config():
+    global TOKEN_TTL
+    if TOKEN_CONFIG_FILE.exists():
+        try:
+            cfg = json.loads(TOKEN_CONFIG_FILE.read_text(encoding="utf-8"))
+            TOKEN_TTL = max(60, int(cfg.get("token_ttl", 86400)))
+        except Exception:
+            TOKEN_TTL = 86400
+
+def _save_token_config():
+    TOKEN_CONFIG_FILE.write_text(
+        json.dumps({"token_ttl": TOKEN_TTL}, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+def _cleanup_expired_tokens():
+    now = time.time()
+    expired = [t for t, info in TOKENS.items() if now - info.get("created_at", 0) > TOKEN_TTL]
+    for t in expired:
+        TOKENS.pop(t, None)
 
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,32}$")
 
@@ -148,7 +173,14 @@ def get_token_user(authorization: Optional[str]) -> Optional[dict]:
     if not authorization or not authorization.startswith("Bearer "):
         return None
     token = authorization[len("Bearer "):]
-    return TOKENS.get(token)
+    entry = TOKENS.get(token)
+    if not entry:
+        return None
+    # 检查是否过期
+    if time.time() - entry.get("created_at", 0) > TOKEN_TTL:
+        TOKENS.pop(token, None)
+        return None
+    return entry
 
 def require_login(authorization: Optional[str]) -> dict:
     user = get_token_user(authorization)
@@ -211,8 +243,21 @@ def login(req: UserLoginRequest):
     if not user or user["password"] != req.password:
         raise HTTPException(status_code=401, detail="用户名或密码错误")
     token = uuid.uuid4().hex
-    TOKENS[token] = {"username": user["username"], "role": user.get("role", "user")}
-    return {"code": 0, "msg": "登录成功", "data": {"token": token, "user": public_user(user)}}
+    _cleanup_expired_tokens()
+    TOKENS[token] = {
+        "username": user["username"],
+        "role": user.get("role", "user"),
+        "created_at": time.time(),
+    }
+    expire_at = datetime.now() + timedelta(seconds=TOKEN_TTL)
+    return {
+        "code": 0, "msg": "登录成功",
+        "data": {
+            "token": token,
+            "expire_at": expire_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "user": public_user(user),
+        },
+    }
 
 @router.post("/api/logout")
 def logout(authorization: Optional[str] = Header(None)):
@@ -329,6 +374,42 @@ def delete_user(user_id: str, authorization: Optional[str] = Header(None)):
         save_users(users)
     return {"code": 0, "msg": "删除成功"}
 
+# ---------- Token 有效时间管理 ----------
+@router.get("/api/admin/token-ttl")
+def get_token_ttl(authorization: Optional[str] = Header(None)):
+    user = require_login(authorization)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="需要 admin 权限")
+    return {
+        "code": 0, "msg": "success",
+        "data": {
+            "token_ttl": TOKEN_TTL,
+            "description": f"Token 有效时间，单位秒，当前 {TOKEN_TTL // 3600} 小时 {TOKEN_TTL % 3600 // 60} 分",
+            "min_value": 60,
+            "active_tokens": len(TOKENS),
+        },
+    }
+
+@router.put("/api/admin/token-ttl")
+def set_token_ttl(
+    req: dict,
+    authorization: Optional[str] = Header(None),
+):
+    user = require_login(authorization)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="需要 admin 权限")
+    new_ttl = req.get("token_ttl")
+    if not isinstance(new_ttl, (int, float)) or new_ttl < 60:
+        raise HTTPException(status_code=400, detail="token_ttl 必须是 >= 60 的整数（秒）")
+    with DATA_LOCK:
+        TOKEN_TTL = int(new_ttl)
+        _save_token_config()
+        _cleanup_expired_tokens()
+    return {
+        "code": 0, "msg": "设置成功",
+        "data": {"token_ttl": TOKEN_TTL},
+    }
+
 # ---------- 初始化（首次运行创建 admin）----------
 def _ensure_default_admin():
     if not DATA_FILE.exists() or not load_users():
@@ -344,4 +425,5 @@ def _ensure_default_admin():
             }])
         print("[account_router] 已初始化默认管理员账号")
 
+_load_token_config()
 _ensure_default_admin()

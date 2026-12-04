@@ -291,9 +291,10 @@ async def translate_stream(
                 if event_type == "detected Scanned File":
                     logger.info("检测到扫描件，调用 MinerU 处理")
                     logger.debug(f"target lang: {target_lang}")
-                    mineru_result = render_pdf(event["input_file"], task_output_dir, manager_test.translator)
-                    mono_output = mineru_result["mono_output"]
-                    dual_output = mineru_result["dual_output"]
+                    from babeldoc.services.translation_service import _translate_scanned_file
+                    mineru_result = _translate_scanned_file(event["input_file"], task_output_dir, target_lang='zh', source_lang='en')
+                    mono_output = mineru_result
+                    dual_output = mineru_result
                     break
 
                 elif event_type == "finish":
