@@ -33,24 +33,24 @@ class A(BaseModel):
     task_type: str | None = Field(None, description="任务类型") # TEXT PICTURE FILE 不传表示所有类型
     target_lang: str | None = Field(None, description="语言") # en zh ja ko 不传表示所有语言
 
-    start_date: str = Field(..., description="开始日期")
-    end_date: str = Field(..., description="结束日期")
+    start_date: float = Field(..., description="开始时间戳")
+    end_date: float = Field(..., description="结束时间戳")
     status: str | None = Field(None, description="状态")
 
     user_id: Optional[str] = Field(None, description="用户ID")
     user_role: Optional[str] = Field(None, description="用户角色，0为管理员")
 
 class B(BaseModel):
-    start_date: str | None = Field(None, description="开始日期")
-    end_date: str | None = Field(None, description="结束日期")
+    start_date: float | None = Field(None, description="开始时间戳")
+    end_date: float | None = Field(None, description="结束时间戳")
     status: str | None = Field(None, description="状态")
 
     user_id: Optional[str] = Field(None, description="用户ID")
     user_role: Optional[str] = Field(None, description="用户角色，0为管理员")
 
 class C(BaseModel):
-    start_date: str = Field(..., description="开始日期")
-    end_date: str = Field(..., description="结束日期")
+    start_date: float = Field(..., description="开始时间戳")
+    end_date: float = Field(..., description="结束时间戳")
 
     user_id: Optional[str] = Field(None, description="用户ID")
     user_role: Optional[str] = Field(None, description="用户角色，0为管理员")

@@ -109,15 +109,15 @@ class MetricsService:
         self,
         pageNo: int,
         pageSize: int,
-        start_date: str,
-        end_date: str,
+        start_date: float,
+        end_date: float,
         task_type: Optional[str] = None,
         language: Optional[str] = None,
         status: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> dict:
         """分页返回日期范围内的翻译记录，支持按 type/语言/状态/用户过滤"""
-        where_clauses: list[str] = ["created_date BETWEEN ? AND ?"]
+        where_clauses: list[str] = ["created_at BETWEEN ? AND ?"]
         params: list = [start_date, end_date]
         if task_type:
             where_clauses.append("task_type = ? COLLATE NOCASE")
@@ -162,15 +162,15 @@ class MetricsService:
 
     def export_to_excel(
         self,
-        start_date: str,
-        end_date: str,
+        start_date: float,
+        end_date: float,
         task_type: Optional[str] = None,
         language: Optional[str] = None,
         status: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> bytes:
         """导出日期范围内的翻译记录为 xlsx 文件（全量，不分页），返回 bytes"""
-        where_clauses: list[str] = ["created_date BETWEEN ? AND ?"]
+        where_clauses: list[str] = ["created_at BETWEEN ? AND ?"]
         params: list = [start_date, end_date]
         if task_type:
             where_clauses.append("task_type = ? COLLATE NOCASE")
@@ -205,8 +205,8 @@ class MetricsService:
     
     def count_all(
         self,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: Optional[float] = None,
+        end_date: Optional[float] = None,
         status: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> dict:
@@ -214,7 +214,7 @@ class MetricsService:
         where_clauses: list[str] = []
         params: list = []
         if start_date and end_date:
-            where_clauses.append("created_date BETWEEN ? AND ?")
+            where_clauses.append("created_at BETWEEN ? AND ?")
             params += [start_date, end_date]
         if status:
             where_clauses.append("status = ? COLLATE NOCASE")
@@ -281,8 +281,8 @@ class MetricsService:
     def group_by_target_lang(
         self,
         target_lang: Optional[str] = None,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: Optional[float] = None,
+        end_date: Optional[float] = None,
         status: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> list[dict]:
@@ -296,7 +296,7 @@ class MetricsService:
             sql += " AND target_lang = ? COLLATE NOCASE"
             params.append(target_lang)
         if start_date and end_date:
-            sql += " AND created_date BETWEEN ? AND ?"
+            sql += " AND created_at BETWEEN ? AND ?"
             params += [start_date, end_date]
         if status:
             sql += " AND status = ? COLLATE NOCASE"
@@ -310,8 +310,8 @@ class MetricsService:
     def group_by_task_type(
         self,
         task_type: Optional[str] = None,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: Optional[float] = None,
+        end_date: Optional[float] = None,
         status: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> list[dict]:
@@ -325,7 +325,7 @@ class MetricsService:
             sql += " AND task_type = ? COLLATE NOCASE"
             params.append(task_type)
         if start_date and end_date:
-            sql += " AND created_date BETWEEN ? AND ?"
+            sql += " AND created_at BETWEEN ? AND ?"
             params += [start_date, end_date]
         if status:
             sql += " AND status = ? COLLATE NOCASE"
@@ -338,12 +338,12 @@ class MetricsService:
 
     def interface2(
         self,
-        start_date: str,
-        end_date: str,
+        start_date: float,
+        end_date: float,
         user_id: str|None = None,
     ) -> dict:
         """概览：总次数 + 成功/失败占比(%) + 平均耗时(ms)"""
-        where_clauses: list[str] = ["created_date BETWEEN ? AND ?"]
+        where_clauses: list[str] = ["created_at BETWEEN ? AND ?"]
         params: list = [start_date, end_date]
         if user_id:
             where_clauses.append("user_id = ? COLLATE NOCASE")
@@ -406,17 +406,17 @@ class MetricsService:
             "count": [cnt_map.get(d, 0) for d in date_list],
         }
 
-    def interface3(self, start_date: str, end_date: str, user_id: str|None = None) -> dict:
+    def interface3(self, start_date: float, end_date: float, user_id: str|None = None) -> dict:
         if user_id:
             rows = self._get_conn().execute(
                 "SELECT target_lang, COUNT(*) AS cnt FROM translate_records "
-                "WHERE created_date BETWEEN ? AND ? AND user_id = ? COLLATE NOCASE GROUP BY target_lang",
+                "WHERE created_at BETWEEN ? AND ? AND user_id = ? COLLATE NOCASE GROUP BY target_lang",
                 [start_date, end_date, user_id],
             ).fetchall()
         else:
             rows = self._get_conn().execute(
                 "SELECT target_lang, COUNT(*) AS cnt FROM translate_records "
-                "WHERE created_date BETWEEN ? AND ? GROUP BY target_lang",
+                "WHERE created_at BETWEEN ? AND ? GROUP BY target_lang",
                 [start_date, end_date],
             ).fetchall()
         lang_map = {r["target_lang"]: r["cnt"] for r in rows}
