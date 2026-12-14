@@ -235,26 +235,29 @@ class TranslationManager:
             #执行翻译
             mono_output = None
             dual_output = None
-            async for event in babeldoc_async_translate(cfg):
-                if event["type"] == "detected Scanned File":
-                    loop = asyncio.get_running_loop()
-                    scanned_output = await loop.run_in_executor(
-                        None,
-                        _translate_scanned_file,
-                        event["input_file"],
-                        task_output_dir,
-                        lang_out or config.lang_out,
-                        config.lang_in,
-                    )
-                    mono_output = scanned_output
-                    dual_output = scanned_output
-                    break
+            try:
+                async for event in babeldoc_async_translate(cfg):
+                    if event["type"] == "detected Scanned File":
+                        loop = asyncio.get_running_loop()
+                        scanned_output = await loop.run_in_executor(
+                            None,
+                            _translate_scanned_file,
+                            event["input_file"],
+                            task_output_dir,
+                            lang_out or config.lang_out,
+                            config.lang_in,
+                        )
+                        mono_output = scanned_output
+                        dual_output = scanned_output
+                        break
 
-                if event["type"] == "finish":
-                    result = event["translate_result"]
-                    mono_output = Path(result.mono_pdf_path) if result.mono_pdf_path else None
-                    dual_output = Path(result.dual_pdf_path) if result.dual_pdf_path else None
-                    break
+                    if event["type"] == "finish":
+                        result = event["translate_result"]
+                        mono_output = Path(result.mono_pdf_path) if result.mono_pdf_path else None
+                        dual_output = Path(result.dual_pdf_path) if result.dual_pdf_path else None
+                        break
+            except Exception as e: 
+                logger.error("something error in babeldoc process")
             end_time = time.time()
             logger.info(f"{task_id} 翻译耗时: {end_time - start_time} 秒")
             
@@ -305,10 +308,17 @@ async def process_translation(request: PoInputRequest, ifywid: str, task_id: str
             pdf_path = base64_to_pdf(zdata.PICTURE, task_output_dir / f"picture_{task_id}.pdf")
 
             # 直接调用 mineru 翻译
-            loop = asyncio.get_event_loop()
-            mineru_result = await loop.run_in_executor(None, render_pdf, str(pdf_path), task_output_dir, manager.translator, target_lang_name)
-            mono_output = mineru_result["mono_output"]
-            dual_output = mineru_result["dual_output"]
+            loop = asyncio.get_running_loop()
+            scanned_output = await loop.run_in_executor(
+                None,
+                _translate_scanned_file,
+                str(pdf_path),
+                task_output_dir,
+                zdata.TARGET_LANG,
+                config.lang_in,
+            )
+            mono_output = scanned_output
+            dual_output = scanned_output
 
             if not mono_output or not mono_output.exists():
                 raise ValueError("mineru单语文档生成失败")

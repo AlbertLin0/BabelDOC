@@ -5,16 +5,58 @@
 
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+from tracemalloc import start
 from typing import Optional
 
 from openpyxl import Workbook
 
 from babeldoc.app_devs import logger
 from babeldoc.utils.util import LangMapping
+
+def _infer_tz_offset_seconds(start_date: Optional[float]) -> int:
+    """
+    从业务时区零点时间戳反推 UTC offset（秒）。
+
+    约定：start_date 是业务时区某日 00:00:00 的 Unix 时间戳。
+    支持 UTC-12 ~ UTC+14，精确到分钟。
+    """
+    if start_date is None:
+        raise ValueError("start_date 不能为空")
+
+    utc_dt = datetime.fromtimestamp(start_date, timezone.utc)
+
+    matches = []
+
+    for offset_minutes in range(-12 * 60, 14 * 60 + 1):
+        offset_seconds = offset_minutes * 60
+        local_dt = utc_dt + timedelta(seconds=offset_seconds)
+
+        if (
+            local_dt.hour == 0
+            and local_dt.minute == 0
+            and local_dt.second == 0
+            and local_dt.microsecond == 0
+        ):
+            matches.append(offset_seconds)
+
+    if len(matches) == 0:
+        raise ValueError(
+            f"无法推断业务时区，start_date={start_date}"
+        )
+
+    if len(matches) > 1:
+        logger.warning(
+            f"时区偏移存在歧义，候选值={matches}"
+        )
+        return matches[0]
+
+    return matches[0]
+
 
 class MetricsService:
     """翻译指标统计（单例 + 线程安全）"""
@@ -104,7 +146,7 @@ class MetricsService:
         )
         conn.commit()
     
-    # ---------- 查询 ----------
+
     def list_by_date_range(
         self,
         pageNo: int,
@@ -116,15 +158,43 @@ class MetricsService:
         status: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> dict:
-        """分页返回日期范围内的翻译记录，支持按 type/语言/状态/用户过滤"""
-        where_clauses: list[str] = ["created_at BETWEEN ? AND ?"]
+        """
+        分页返回日期范围内的翻译记录。
+
+        统一使用 start_date 推断的业务时区：
+        - 时间范围筛选使用 Unix 时间戳
+        - created_date 使用业务时区转换
+        - 支持按 type/语言/状态/用户过滤
+        """
+
+        # 1. 参数校验
+        if end_date < start_date:
+            raise ValueError("end_date 不能早于 start_date")
+
+        if pageNo < 1:
+            raise ValueError("pageNo 必须大于等于 1")
+
+        if pageSize < 1:
+            raise ValueError("pageSize 必须大于等于 1")
+
+        # 2. 反推业务时区
+        tz_offset_seconds = _infer_tz_offset_seconds(start_date)
+        tz = timezone(timedelta(seconds=tz_offset_seconds))
+
+        # 3. 构造查询条件
+        where_clauses: list[str] = [
+            "created_at >= ? AND created_at <= ?"
+        ]
         params: list = [start_date, end_date]
+
         if task_type:
             where_clauses.append("task_type = ? COLLATE NOCASE")
             params.append(task_type)
+
         if language:
             where_clauses.append("target_lang = ? COLLATE NOCASE")
             params.append(language)
+
         if status:
             if status == "completed":
                 where_clauses.append("status = ? COLLATE NOCASE")
@@ -132,27 +202,55 @@ class MetricsService:
             else:
                 where_clauses.append("status != ? COLLATE NOCASE")
                 params.append("completed")
+
         if user_id:
             where_clauses.append("user_id = ? COLLATE NOCASE")
             params.append(user_id)
+
         where_sql = "WHERE " + " AND ".join(where_clauses)
 
+        # 4. 获取总记录数
         conn = self._get_conn()
+
         total = conn.execute(
-            f"SELECT COUNT(*) FROM translate_records {where_sql}", params
+            f"""
+            SELECT COUNT(*)
+            FROM translate_records
+            {where_sql}
+            """,
+            params,
         ).fetchone()[0]
 
+        # 5. 分页查询
         offset = (pageNo - 1) * pageSize
+
         records = [
-            dict(r) for r in conn.execute(
-                f"SELECT * FROM translate_records {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT *
+                FROM translate_records
+                {where_sql}
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?
+                """,
                 params + [pageSize, offset],
             ).fetchall()
         ]
-        for row in records: 
-            row['created_date'] = datetime.fromtimestamp(row["created_at"]).strftime("%Y-%m-%d %H:%M:%S")
 
-        return {"pageNo": pageNo, "pageSize": pageSize, "total": total,"list": records}
+        # 6. 使用业务时区转换 created_date
+        for row in records:
+            row["created_date"] = datetime.fromtimestamp(
+                row["created_at"],
+                tz=tz,
+            ).strftime("%Y-%m-%d %H:%M:%S")
+
+        return {
+            "pageNo": pageNo,
+            "pageSize": pageSize,
+            "total": total,
+            "list": records,
+        }
 
     # 导出表头
     EXCEL_HEADERS = [
@@ -203,6 +301,7 @@ class MetricsService:
         buf.seek(0)
         return buf.getvalue()
     
+
     def count_all(
         self,
         start_date: Optional[float] = None,
@@ -210,61 +309,168 @@ class MetricsService:
         status: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> dict:
-        """一次返回：总次数 + 各 type + 平均时长 + 各语言次数（全量对齐 LangMapping）+ 每日次数"""
+        """
+        一次返回：
+        总次数 + 各 type + 平均时长 + 各语言次数 + 每日次数。
+
+        daily:
+        - 根据 start_date 反推业务时区
+        - 按业务时区生成连续日期
+        - 缺失日期补 0
+        """
+
         where_clauses: list[str] = []
         params: list = []
-        if start_date and end_date:
-            where_clauses.append("created_at BETWEEN ? AND ?")
-            params += [start_date, end_date]
+
+        # 1. 时间范围
+        if start_date is not None and end_date is not None:
+            if end_date < start_date:
+                raise ValueError("end_date 不能早于 start_date")
+
+            where_clauses.append("created_at >= ? AND created_at <= ?")
+            params.extend([start_date, end_date])
+
+        elif start_date is not None or end_date is not None:
+            raise ValueError("start_date 和 end_date 必须同时提供")
+
         if status:
             where_clauses.append("status = ? COLLATE NOCASE")
             params.append(status)
+
         if user_id:
             where_clauses.append("user_id = ? COLLATE NOCASE")
             params.append(user_id)
-        where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+
+        where_sql = (
+            "WHERE " + " AND ".join(where_clauses)
+            if where_clauses else ""
+        )
 
         conn = self._get_conn()
 
-        # 1. 总次数
+        # 2. 总次数
         total = conn.execute(
-            f"SELECT COUNT(*) FROM translate_records {where_sql}", params
+            f"SELECT COUNT(*) FROM translate_records {where_sql}",
+            params,
         ).fetchone()[0]
 
-        # 2. 各 type 次数 (task_type: 'text'/'file'/'picture')
+        # 3. 各 type 次数
         type_rows = conn.execute(
-            f"SELECT UPPER(task_type) AS k, COUNT(*) AS cnt FROM translate_records {where_sql} GROUP BY task_type",
+            f"""
+            SELECT UPPER(task_type) AS k, COUNT(*) AS cnt
+            FROM translate_records
+            {where_sql}
+            GROUP BY task_type
+            """,
             params,
         ).fetchall()
+
         type_map = {r["k"]: r["cnt"] for r in type_rows}
+
         text_cnt = type_map.get("TEXT", 0)
         file_cnt = type_map.get("FILE", 0)
         picture_cnt = type_map.get("PICTURE", 0)
 
-        # 3. 平均时长 (只统计有 duration_ms 的)
+        # 4. 平均时长
+        avg_where = (
+            where_sql + " AND duration_ms IS NOT NULL"
+            if where_sql else "WHERE duration_ms IS NOT NULL"
+        )
+
         avg_row = conn.execute(
-            f"SELECT AVG(duration_ms) AS avg_ms FROM translate_records {where_sql} AND duration_ms IS NOT NULL",
+            f"""
+            SELECT AVG(duration_ms) AS avg_ms
+            FROM translate_records
+            {avg_where}
+            """,
             params,
         ).fetchone()
-        avg_duration = int(avg_row["avg_ms"]) if avg_row["avg_ms"] is not None else 0
 
-        # 4. 各语言次数 —— 对齐 LangMapping.MAP 全量语言，没数据补 0
+        avg_duration = (
+            int(avg_row["avg_ms"])
+            if avg_row["avg_ms"] is not None else 0
+        )
+
+        # 5. 各语言次数
         lang_rows = conn.execute(
-            f"SELECT target_lang, COUNT(*) AS cnt FROM translate_records {where_sql} GROUP BY target_lang",
+            f"""
+            SELECT target_lang, COUNT(*) AS cnt
+            FROM translate_records
+            {where_sql}
+            GROUP BY target_lang
+            """,
             params,
         ).fetchall()
+
         lang_map = {r["target_lang"]: r["cnt"] for r in lang_rows}
+
         lang_children = [
             {"key": code, "value": lang_map.get(code, 0)}
             for code in LangMapping.MAP
         ]
 
-        # 5. 每日次数
-        daily_rows = conn.execute(
-            f"SELECT created_date AS k, COUNT(*) AS cnt FROM translate_records {where_sql} GROUP BY created_date ORDER BY k",
-            params,
-        ).fetchall()
-        daily_children = [{"key": r["k"], "value": r["cnt"]} for r in daily_rows]
+        # 6. 每日次数
+        daily_children = []
+
+        if start_date is not None and end_date is not None:
+
+            # 6.1 反推业务时区
+            tz_offset_seconds = _infer_tz_offset_seconds(start_date)
+
+            tz = timezone(timedelta(seconds=tz_offset_seconds))
+            offset_expr = f"{tz_offset_seconds:+d} seconds"
+
+            # 6.2 转换为业务时区日期
+            start_local_date = datetime.fromtimestamp(
+                start_date, tz
+            ).date()
+
+            end_local_date = datetime.fromtimestamp(
+                end_date, tz
+            ).date()
+
+            # 6.3 生成完整日期列表
+            span_days = (end_local_date - start_local_date).days + 1
+
+            date_list = [
+                (start_local_date + timedelta(days=i)).strftime("%Y-%m-%d")
+                for i in range(span_days)
+            ]
+
+            # 6.4 按业务时区进行 SQLite 日期分组
+            date_expr = "date(created_at, 'unixepoch', ?)"
+
+            daily_sql = f"""
+                SELECT
+                    {date_expr} AS k,
+                    COUNT(*) AS cnt
+                FROM translate_records
+                {where_sql}
+                GROUP BY k
+                ORDER BY k
+            """
+
+            # offset_expr 是 SQL 第一个占位符
+            daily_params = [offset_expr] + params
+
+            daily_rows = conn.execute(
+                daily_sql,
+                daily_params,
+            ).fetchall()
+
+            daily_map = {
+                r["k"]: r["cnt"]
+                for r in daily_rows
+            }
+
+            # 6.5 补全缺失日期
+            daily_children = [
+                {
+                    "key": date,
+                    "value": daily_map.get(date, 0),
+                }
+                for date in date_list
+            ]
 
         return {
             "list": [
@@ -277,6 +483,7 @@ class MetricsService:
                 {"key": "daily", "value": total, "children": daily_children},
             ]
         }
+
 
     def group_by_target_lang(
         self,
@@ -382,29 +589,104 @@ class MetricsService:
             "avg_duration": avg_duration,
         }
 
-    def interface1(self, user_id: str|None = None) -> dict:
-        """返回最近 14 天每日翻译次数，补全缺失日期：{date: [...], count: [...]}"""
-        today = datetime.now().date()
-        start = today - timedelta(days=13)
-        date_list = [(start + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(14)]
+    def interface1(
+        self,
+        start_date: float,
+        end_date: float,
+        user_id: str | None = None,
+    ) -> dict:
+        """
+        返回 start_date 到 end_date 区间内每日翻译调用量。
+
+        参数：
+            start_date: 业务时区当天 00:00:00 的 Unix 时间戳
+            end_date: 业务时区最后一天 23:59:59 的 Unix 时间戳
+            user_id: 用户 ID，可选
+
+        返回：
+            {
+                "date": ["2026-11-24", ..., "2026-12-07"],
+                "count": [10, 20, ..., 5]
+            }
+        """
+
+        if end_date < start_date:
+            raise ValueError("end_date 不能早于 start_date")
+
+        # 1. 反推业务时区
+        tz_offset_seconds = _infer_tz_offset_seconds(start_date)
+
+        tz = timezone(timedelta(seconds=tz_offset_seconds))
+
+        offset_expr = f"{tz_offset_seconds:+d} seconds"
+
+
+        # 2. 转换为业务时区日期
+        start_local_date = datetime.fromtimestamp(
+            start_date, tz
+        ).date()
+
+        end_local_date = datetime.fromtimestamp(
+            end_date, tz
+        ).date()
+
+        # 3. 生成完整日期列表，包含首尾日期
+        span_days = (end_local_date - start_local_date).days + 1
+
+        date_list = [
+            (start_local_date + timedelta(days=i)).strftime("%Y-%m-%d")
+            for i in range(span_days)
+        ]
+        # 4. SQLite 按业务时区进行日期分组
+        date_expr = "date(created_at, 'unixepoch', ?)"
+
+        sql = f"""
+            SELECT
+                {date_expr} AS d,
+                COUNT(*) AS cnt
+            FROM translate_records
+            WHERE created_at >= ?
+            AND created_at <= ?
+        """
+
+        params = [
+            offset_expr,
+            start_date,
+            end_date,
+        ]
 
         if user_id:
-            rows = self._get_conn().execute(
-                "SELECT created_date, COUNT(*) AS cnt FROM translate_records "
-                "WHERE created_date BETWEEN ? AND ? AND user_id = ? COLLATE NOCASE GROUP BY created_date",
-                [date_list[0], date_list[-1], user_id],
-            ).fetchall()
-        else:
-            rows = self._get_conn().execute(
-                "SELECT created_date, COUNT(*) AS cnt FROM translate_records "
-                "WHERE created_date BETWEEN ? AND ? GROUP BY created_date",
-                [date_list[0], date_list[-1]],
-            ).fetchall()
-        cnt_map = {r["created_date"]: r["cnt"] for r in rows}
-        return {
-            "date": date_list,
-            "count": [cnt_map.get(d, 0) for d in date_list],
+            sql += " AND user_id = ? COLLATE NOCASE"
+            params.append(user_id)
+
+        sql += """
+            GROUP BY d
+            ORDER BY d
+        """
+
+        # 5. 执行查询
+        conn = self._get_conn()
+
+        rows = conn.execute(sql, params).fetchall()
+
+        # 6. 构建日期-调用量映射
+        cnt_map = {
+            row["d"]: row["cnt"]
+            for row in rows
         }
+
+        # 7. 补全缺失日期
+        count_list = [
+            cnt_map.get(date, 0)
+            for date in date_list
+        ]
+
+        result = {
+            "date": date_list,
+            "count": count_list,
+        }
+
+        return result
 
     def interface3(self, start_date: float, end_date: float, user_id: str|None = None) -> dict:
         if user_id:

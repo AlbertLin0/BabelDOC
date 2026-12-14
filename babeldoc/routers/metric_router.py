@@ -126,12 +126,14 @@ class single(BaseModel):
     user_role: Optional[str] = Field(None, description="用户角色，0为管理员")
 
 @router.post("/metric/interface1")
-async def get_interface1(request: single) -> JSONResponse:
+async def get_interface1(request: C) -> JSONResponse:
     """
     输入：user_id, user_role
     输出：翻译任务概览
     """
     return JSONResponse(content=metrics.interface1(
+        start_date=request.start_date,
+        end_date=request.end_date,
         user_id=_apply_user_scope(request.user_id, request.user_role),
     ))
 

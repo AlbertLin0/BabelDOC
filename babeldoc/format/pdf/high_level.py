@@ -382,7 +382,26 @@ async def async_translate(translation_config: TranslationConfig):
     if cancel_event.is_set():
         future.cancel()
     logger.info("Waiting for translation to finish...")
-    await finish_event.wait()
+    # finish_event 只是 ProgressMonitor 的进度条信号；run_in_executor 抛的异常
+    # 只有 await future 才能拿到，否则 Python 会打出
+    # "Future exception was never retrieved" 警告且异常被悄悄吞掉。
+    # 我们显式 await future.result()：如果 do_translate 正常 return None
+    # （扫描件 fallback 或内层 except 吃掉异常 return），这里就正常返回 None；
+    # 如果有漏网的 Exception/BaseException，则在这里被传播出去。
+    try:
+        await future
+    except Exception:
+        logger.exception("do_translate raised an unhandled exception")
+        # 给上层 yield 一个 error 事件，让 consumer 决定是否再走 scanned 兜底
+        if pm.finish_callback:
+            try:
+                pm.finish_callback(
+                    type="error",
+                    error=str(future.exception()),
+                )
+            except Exception:
+                logger.exception("failed to emit error event")
+        raise
 
 
 class MemoryMonitor:
@@ -755,12 +774,22 @@ def do_translate(
 
     except Exception as e:
         if translation_config.debug:
-            logger.exception("translate error:")
+            logger.exception("translate error, falling back to scanned-file OCR pipeline:")
         else:
-            logger.error(f"translate error: {e}")
+            logger.error(f"translate error: {e}, falling back to scanned-file OCR pipeline")
         pm.disable = False
-        pm.translate_error(e)
-        raise
+        # 不走原始 raise，改为广播 scanned file 事件，让上层 async_translate 的
+        # 消费方（translation_service.py 的 _run_translation）自动走 _translate_scanned_file
+        # 这条 OCR 后备流水线，实现“出错 → 自动降级为扫描件翻译”的策略。
+        if pm.finish_callback:
+            try:
+                pm.finish_callback(
+                    type="detected Scanned File",
+                    input_file=translation_config.input_file,
+                )
+            except Exception:
+                logger.exception("failed to emit 'detected Scanned File' fallback event")
+        return None
     finally:
         logger.debug("do_translate finally")
         pm.on_finish()

@@ -65,7 +65,7 @@ class AppSettings(_BaseConfig):
 
     # MinerU 服务配置（兼容 MinerU 3.4.5 /v1/file_parse 与旧版 /file_parse）
     MINERU_BASE_URL: str = Field(default="http://localhost:8011", description="MinerU 解析服务基础地址")
-    MINERU_API_VERSION: str = Field(default="auto", description="MinerU API 版本: auto / v3 (3.4.5) / v2 (旧版)")
+    MINERU_API_VERSION: str = Field(default="v2", description="MinerU API 版本: auto / v3 (3.4.5) / v2 (旧版)")
     MINERU_API_TYPE: str = Field(default="official", description="接口类型: official 或 mineru-api")
     MINERU_API_KEY: Optional[str] = Field(default=None, description="MinerU 鉴权 Key（如有）")
     MINERU_TIER: str = Field(default="standard", description="MinerU 3.4.5 解析档位: standard / fast / pro")
