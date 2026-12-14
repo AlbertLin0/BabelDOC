@@ -1,7 +1,8 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Header
 from fastapi.responses import StreamingResponse, JSONResponse
 from babeldoc.app_devs import schedule
 from babeldoc.routers.po_router import MoveTaskRequest
+from babeldoc.routers.account_router import require_login
 from babeldoc.schemas.api.po_execptions import PoBusinessError
 from babeldoc.services.metrics import MetricsService
 from babeldoc.app_devs import logger
@@ -11,7 +12,13 @@ from typing import Optional
 
 metrics = MetricsService.get_instance()
 
-router = APIRouter()
+
+def login_required(authorization: Optional[str] = Header(None)):
+    """统一鉴权依赖：为 metric_router 下所有接口复用 account_router.require_login。"""
+    return require_login(authorization)
+
+
+router = APIRouter(dependencies=[Depends(login_required)])
 
 
 def _apply_user_scope(user_id: Optional[str], user_role: Optional[str]) -> Optional[str]:
