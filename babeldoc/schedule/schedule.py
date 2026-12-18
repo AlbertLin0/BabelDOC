@@ -192,17 +192,16 @@ class Schedule:
                     user_id=task.zdata.USER_ID,
                 )
                 return "OK"
-        raise ValueError(f"任务 {task_id} 在等待队列中不存在")
         # 2. 正在执行的任务：设置标志并中断 asyncio 任务
-        # task = self._processing.get(task_id)
-        # if task is not None:
-        #     task.cancel()
-        #     logger.info(f"正在取消执行中的任务: task_id={task_id}")
-        #     return "OK"
+        task = self._processing.get(task_id)
+        if task is not None:
+            task.cancel()
+            logger.info(f"正在取消执行中的任务: task_id={task_id}")
+            return "OK"
         # 3. 已完成的任务
-        # if task_id in self._completed:
-        #     raise ValueError(f"任务 {task_id} 已完成，无法取消")
-        # raise ValueError(f"任务 {task_id} 不存在")
+        if task_id in self._completed:
+            raise ValueError(f"任务 {task_id} 已完成，无法取消")
+        raise ValueError(f"任务 {task_id} 不存在")
 
     def complete(self, task_id: str, result: Optional[Dict[str, Any]] = None) -> None:
         """标记任务为已完成"""

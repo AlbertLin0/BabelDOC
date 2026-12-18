@@ -730,7 +730,7 @@ class MetricsService:
                 sql += " AND task_type = ? COLLATE NOCASE"
                 params.append("text")
             else:
-                # startswith：以传入内容开头，后面任意字符
+                # 模糊匹配：文件名任意位置包含关键字
                 sql += " AND file_name LIKE '%' || ? || '%' COLLATE NOCASE"
                 params.append(name)
 

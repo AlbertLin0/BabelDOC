@@ -17,9 +17,7 @@ def login_required(authorization: Optional[str] = Header(None)):
     """统一鉴权依赖：为 metric_router 下所有接口复用 account_router.require_login。"""
     return require_login(authorization)
 
-
 router = APIRouter(dependencies=[Depends(login_required)])
-
 
 def _apply_user_scope(user_id: Optional[str], user_role: Optional[str]) -> Optional[str]:
     """
@@ -80,10 +78,6 @@ async def get_metric(request: A) -> JSONResponse:
         status=request.status,
         user_id=_apply_user_scope(request.user_id, request.user_role),
     ))
-
-
-
-
 
 
 @router.post("/metric/export")
