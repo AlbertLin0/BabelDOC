@@ -45,7 +45,7 @@ TOKENS: dict[str, dict] = {}  # {token: {"username": ..., "role": ..., "created_
 
 # Token 有效时间（秒），默认 1 天；可通过 PUT /api/admin/token-ttl 修改
 TOKEN_CONFIG_FILE = BASE_DIR / "tokens_config.json"
-TOKEN_TTL = 60 
+TOKEN_TTL = 60 * 60 * 8
 
 def _load_token_config():
     global TOKEN_TTL

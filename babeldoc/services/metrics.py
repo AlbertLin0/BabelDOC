@@ -731,7 +731,7 @@ class MetricsService:
                 params.append("text")
             else:
                 # startswith：以传入内容开头，后面任意字符
-                sql += " AND file_name LIKE ? || '%' COLLATE NOCASE"
+                sql += " AND file_name LIKE '%' || ? || '%' COLLATE NOCASE"
                 params.append(name)
 
         if status:
