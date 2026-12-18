@@ -19,7 +19,6 @@ from babeldoc.docvision.doclayout import DocLayoutModel
 from babeldoc.translator.translator import OpenAITranslator, set_translate_rate_limiter
 from babeldoc.format.pdf.translation_config import TranslationConfig, WatermarkOutputMode
 from babeldoc.format.pdf.high_level import async_translate as babeldoc_async_translate
-from babeldoc._mineru import render_pdf
 from babeldoc.file_system.opentext import file_download, file_upload
 from babeldoc.utils.util import LangMapping
 from pathlib import Path
